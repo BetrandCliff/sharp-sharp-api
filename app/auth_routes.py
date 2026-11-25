@@ -1,6 +1,12 @@
+from collections.abc import Callable
 from datetime import datetime, timedelta, timezone
+import os
+import secrets
+from urllib.parse import parse_qsl, urlencode
 
-from fastapi import APIRouter, Depends, HTTPException, status
+import jwt
+from fastapi import APIRouter, Depends, HTTPException, Request, status
+from fastapi.responses import RedirectResponse
 from fastapi.security import OAuth2PasswordBearer
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -8,6 +14,7 @@ from sqlalchemy.orm import Session
 from app.auth_schemas import (
     Credentials,
     EmailRequest,
+    IdentityTokenRequest,
     PasswordResetRequest,
     ProfileResponse,
     ProfileUpdate,
@@ -18,7 +25,7 @@ from app.auth_schemas import (
     VerifyEmailRequest,
 )
 from app.database import get_db
-from app.domain_models import AuthSession, EmailVerification, Profile, User
+from app.domain_models import AuthSession, EmailVerification, Profile, ProviderIdentity, User
 from app.email_service import send_email_code
 from app.security import (
     ACCESS_TOKEN_MINUTES,
@@ -38,6 +45,14 @@ router = APIRouter(prefix="/auth", tags=["authentication"])
 oauth2_scheme = OAuth2PasswordBearer(tokenUrl="/auth/login")
 CODE_LIFETIME = timedelta(minutes=15)
 MAX_CODE_ATTEMPTS = 5
+GOOGLE_JWKS_URL = "https://www.googleapis.com/oauth2/v3/certs"
+APPLE_JWKS_URL = "https://appleid.apple.com/auth/keys"
+GOOGLE_JWKS_CLIENT = jwt.PyJWKClient(GOOGLE_JWKS_URL, timeout=5)
+APPLE_JWKS_CLIENT = jwt.PyJWKClient(APPLE_JWKS_URL, timeout=5)
+APPLE_ANDROID_CLIENTS = {
+    "delivery": "com.betrandcliff.sharp_sharp",
+    "driver": "com.betrandcliff.sharp_sharp_driver",
+}
 
 
 def _issue_tokens(user: User, db: Session) -> TokenResponse:
@@ -56,6 +71,127 @@ def _issue_tokens(user: User, db: Session) -> TokenResponse:
         refresh_token=refresh_token,
         expires_at=access_expires_at,
     )
+
+
+def _provider_audiences(environment_variable: str) -> list[str]:
+    audiences = [
+        audience.strip()
+        for audience in os.getenv(environment_variable, "").split(",")
+        if audience.strip()
+    ]
+    if not audiences:
+        raise HTTPException(
+            status_code=503,
+            detail=f"{environment_variable} is not configured",
+        )
+    return audiences
+
+
+def _verify_identity_token(
+    id_token: str,
+    *,
+    audiences: list[str],
+    issuer: str | list[str],
+    jwks_client: jwt.PyJWKClient,
+) -> dict[str, object]:
+    try:
+        signing_key = jwks_client.get_signing_key_from_jwt(id_token)
+        claims = jwt.decode(
+            id_token,
+            signing_key.key,
+            algorithms=["RS256"],
+            audience=audiences,
+            issuer=issuer,
+            options={"require": ["exp", "iat", "sub"]},
+        )
+    except jwt.PyJWKClientConnectionError as exc:
+        raise HTTPException(
+            status_code=503,
+            detail="Identity provider could not be reached",
+        ) from exc
+    except (jwt.PyJWTError, ValueError) as exc:
+        raise HTTPException(status_code=401, detail="Invalid identity token") from exc
+    return claims
+
+
+def _verify_google_token(id_token: str) -> dict[str, object]:
+    return _verify_identity_token(
+        id_token,
+        audiences=_provider_audiences("GOOGLE_CLIENT_ID"),
+        issuer=["accounts.google.com", "https://accounts.google.com"],
+        jwks_client=GOOGLE_JWKS_CLIENT,
+    )
+
+
+def _verify_apple_token(id_token: str) -> dict[str, object]:
+    return _verify_identity_token(
+        id_token,
+        audiences=_provider_audiences("APPLE_CLIENT_ID"),
+        issuer="https://appleid.apple.com",
+        jwks_client=APPLE_JWKS_CLIENT,
+    )
+
+
+def _provider_sign_in(
+    request: IdentityTokenRequest,
+    db: Session,
+    verify_token: Callable[[str], dict[str, object]],
+    provider: str,
+) -> TokenResponse:
+    claims = verify_token(request.id_token)
+    subject = claims.get("sub")
+    if not isinstance(subject, str) or not subject:
+        raise HTTPException(status_code=401, detail="Identity token has no subject")
+
+    identity = db.scalar(
+        select(ProviderIdentity).where(
+            ProviderIdentity.provider == provider,
+            ProviderIdentity.subject == subject,
+        )
+    )
+    if identity is not None:
+        user = db.get(User, identity.user_id)
+        if user is None or not user.is_email_verified:
+            raise HTTPException(status_code=401, detail="Account is not available")
+        return _issue_tokens(user, db)
+
+    email_claim = claims.get("email")
+    if not isinstance(email_claim, str) or not email_claim:
+        raise HTTPException(status_code=401, detail="Identity token has no email")
+    verified_email = claims.get("email_verified")
+    if verified_email is not True and verified_email != "true":
+        raise HTTPException(status_code=401, detail="Identity provider email is not verified")
+
+    email = email_claim.lower()
+    user = db.scalar(select(User).where(User.email == email))
+    if user is None:
+        user = User(
+            email=email,
+            password_hash=hash_password(secrets.token_urlsafe(48)),
+            is_email_verified=True,
+        )
+        db.add(user)
+        db.flush()
+    elif not user.is_email_verified:
+        user.is_email_verified = True
+
+    db.add(ProviderIdentity(provider=provider, subject=subject, user_id=user.id))
+
+    profile_name = request.user_name or claims.get("name")
+    if isinstance(profile_name, str) and profile_name.strip():
+        profile = db.get(Profile, user.id)
+        if profile is None:
+            db.add(
+                Profile(
+                    user_id=user.id,
+                    email=email,
+                    user_name=profile_name.strip()[:160],
+                )
+            )
+        elif not profile.user_name:
+            profile.user_name = profile_name.strip()[:160]
+
+    return _issue_tokens(user, db)
 
 
 def _save_email_code(user: User, purpose: str, db: Session) -> str:
@@ -165,6 +301,74 @@ def login(request: Credentials, db: Session = Depends(get_db)) -> TokenResponse:
     if not user.is_email_verified:
         raise HTTPException(status_code=403, detail="Email verification required")
     return _issue_tokens(user, db)
+
+
+@router.post("/google", response_model=TokenResponse)
+def google_sign_in(
+    request: IdentityTokenRequest,
+    db: Session = Depends(get_db),
+) -> TokenResponse:
+    return _provider_sign_in(request, db, _verify_google_token, "google")
+
+
+@router.post("/apple", response_model=TokenResponse)
+def apple_sign_in(
+    request: IdentityTokenRequest,
+    db: Session = Depends(get_db),
+) -> TokenResponse:
+    return _provider_sign_in(request, db, _verify_apple_token, "apple")
+
+
+@router.post("/apple/callback/{client}", include_in_schema=False)
+async def apple_android_callback(client: str, request: Request) -> RedirectResponse:
+    package_name = APPLE_ANDROID_CLIENTS.get(client)
+    if package_name is None:
+        raise HTTPException(status_code=404, detail="Apple sign-in callback not found")
+    content_type = request.headers.get("content-type", "").split(";", 1)[0].lower()
+    if content_type != "application/x-www-form-urlencoded":
+        raise HTTPException(status_code=415, detail="Invalid Apple callback content type")
+
+    body = await request.body()
+    if len(body) > 16_384:
+        raise HTTPException(status_code=413, detail="Apple callback is too large")
+    try:
+        fields = parse_qsl(
+            body.decode("utf-8"),
+            keep_blank_values=True,
+            strict_parsing=True,
+            max_num_fields=16,
+        )
+    except (UnicodeDecodeError, ValueError) as exc:
+        raise HTTPException(status_code=400, detail="Invalid Apple callback") from exc
+
+    allowed_fields = {
+        "code",
+        "id_token",
+        "state",
+        "user",
+        "error",
+        "error_description",
+        "error_uri",
+    }
+    callback_data: dict[str, str] = {}
+    for key, value in fields:
+        if key not in allowed_fields or key in callback_data:
+            raise HTTPException(status_code=400, detail="Invalid Apple callback")
+        callback_data[key] = value
+    if not callback_data.get("state") or not any(
+        callback_data.get(key) for key in ("code", "id_token", "error")
+    ):
+        raise HTTPException(status_code=400, detail="Invalid Apple callback")
+
+    redirect_url = (
+        f"intent://callback?{urlencode(callback_data)}"
+        f"#Intent;package={package_name};scheme=signinwithapple;end"
+    )
+    return RedirectResponse(
+        redirect_url,
+        status_code=status.HTTP_303_SEE_OTHER,
+        headers={"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"},
+    )
 
 
 @router.post("/refresh", response_model=TokenResponse)

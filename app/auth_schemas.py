@@ -10,6 +10,19 @@ class Credentials(BaseModel):
     password: str = Field(min_length=6, max_length=128)
 
 
+class IdentityTokenRequest(BaseModel):
+    id_token: str = Field(
+        validation_alias=AliasChoices("idToken", "id_token"),
+        min_length=1,
+        max_length=8192,
+    )
+    user_name: str | None = Field(
+        default=None,
+        validation_alias=AliasChoices("userName", "name", "user_name"),
+        max_length=160,
+    )
+
+
 class RegistrationRequest(Credentials):
     user_name: str | None = Field(
         default=None,

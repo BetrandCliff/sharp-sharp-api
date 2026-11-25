@@ -114,6 +114,24 @@ class AuthSession(Base):
     revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
+class ProviderIdentity(Base):
+    __tablename__ = "provider_identities"
+    __table_args__ = (
+        UniqueConstraint("provider", "subject", name="uq_provider_identities_provider_subject"),
+        UniqueConstraint("provider", "user_id", name="uq_provider_identities_provider_user"),
+    )
+
+    id: Mapped[str] = mapped_column(UUID(as_uuid=False), primary_key=True, default=new_id)
+    user_id: Mapped[str] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), index=True
+    )
+    provider: Mapped[str] = mapped_column(String(32), nullable=False)
+    subject: Mapped[str] = mapped_column(String(255), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+
+
 class ErrantOrder(Base):
     __tablename__ = "errant_orders"
 

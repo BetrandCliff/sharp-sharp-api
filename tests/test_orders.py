@@ -6,7 +6,7 @@ from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
 from app.database import Base, get_db
-from app.domain_models import Company, Driver, User
+from app.domain_models import Company, Driver, ErrantOrder, User
 from app.main import app
 from app.security import create_access_token
 
@@ -37,12 +37,14 @@ def client(monkeypatch: pytest.MonkeyPatch):
             yield session
 
     app.dependency_overrides[get_db] = override_get_db
+    app.state.testing_session_local = testing_session_local
     token, _ = create_access_token(user_id)
     with TestClient(app) as test_client:
         test_client.headers["Authorization"] = f"Bearer {token}"
         test_client.headers["X-Test-Company"] = company_id
         yield test_client
     app.dependency_overrides.clear()
+    del app.state.testing_session_local
     Base.metadata.drop_all(engine)
     engine.dispose()
 
@@ -69,6 +71,52 @@ def test_create_errant_order_persists_items(client: TestClient) -> None:
     assert created["userName"] == "Buyer"
     assert created["items"][0]["name"] == "Rice"
     assert client.get("/errants").json()[0]["id"] == created["id"]
+
+
+def test_list_errants_returns_only_orders_owned_by_authenticated_user(
+    client: TestClient,
+) -> None:
+    with app.state.testing_session_local() as session:
+        other_user = User(
+            email="another-buyer@example.com",
+            password_hash="not-used",
+            is_email_verified=True,
+        )
+        session.add(other_user)
+        session.flush()
+        session.add(
+            ErrantOrder(
+                title="Another user's errand",
+                fee=100,
+                location="Other location",
+                time="ASAP",
+                user_name="Other buyer",
+                status="pending",
+                tel="123",
+                user_id=other_user.id,
+            )
+        )
+        session.commit()
+
+    own_order = client.post(
+        "/errants",
+        json={
+            "title": "My errand",
+            "fee": 100,
+            "location": "My location",
+            "time": "ASAP",
+            "userName": "Buyer",
+            "status": "pending",
+            "tel": "123",
+            "items": [{"name": "Bread", "price": 100, "quantity": 1}],
+        },
+    )
+    assert own_order.status_code == 201
+
+    response = client.get("/errants")
+
+    assert response.status_code == 200
+    assert [errand["id"] for errand in response.json()] == [own_order.json()["id"]]
 
 
 def test_create_gas_order_returns_supplier(client: TestClient) -> None:
