@@ -99,7 +99,7 @@ def create_payment_intent(
     db.add(
         Payment(
             user_id=user.id,
-            order_id=request.order_id,
+            order_id=str(request.order_id) if request.order_id is not None else None,
             provider_payment_id=intent.id,
             amount=request.amount,
             currency=request.currency.lower(),

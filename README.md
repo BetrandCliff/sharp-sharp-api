@@ -19,7 +19,7 @@ alembic upgrade head
 python -m app.bootstrap_admin
 ```
 
-The bootstrap command promotes an existing account or creates the first administrator. Set `JWT_SECRET_KEY`, SMTP settings, and a Stripe test key in `.env`; the example database URL connects to local Docker PostgreSQL. Then run:
+The bootstrap command promotes an existing account or creates the first administrator. Set `JWT_SECRET_KEY`, `RESEND_API_KEY`, `RESEND_FROM_EMAIL`, and a Stripe test key in `.env`; the example database URL connects to local Docker PostgreSQL. Then run:
 
 ```powershell
 uvicorn app.main:app --reload --env-file .env --host 0.0.0.0 --port 8000
@@ -45,7 +45,7 @@ Set `DATABASE_URL` to the Neon PostgreSQL connection string and provide `JWT_SEC
 
 ## Before deployment
 
-WebSocket subscriptions are process-local; use shared pub/sub such as Redis before running multiple API instances. The current mobile payment flow supplies an amount, so production must calculate it from trusted order data and verify Stripe webhooks. Configure restrictive `CORS_ORIGINS`, SMTP delivery, R2 bucket CORS, HTTPS, backups, and monitoring. Existing Supabase users need a password reset or re-registration because Supabase password hashes cannot be migrated into this auth service.
+WebSocket subscriptions are process-local; use shared pub/sub such as Redis before running multiple API instances. The current mobile payment flow supplies an amount, so production must calculate it from trusted order data and verify Stripe webhooks. Configure restrictive `CORS_ORIGINS`, Resend email delivery, R2 bucket CORS, HTTPS, backups, and monitoring. Existing Supabase users need a password reset or re-registration because Supabase password hashes cannot be migrated into this auth service.
 
 Run tests with `pytest`.
 "# sharp-sharp-api" 

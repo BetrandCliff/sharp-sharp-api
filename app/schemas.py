@@ -1,4 +1,5 @@
 from datetime import datetime
+from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -6,7 +7,7 @@ from pydantic import BaseModel, ConfigDict, Field
 class PaymentIntentRequest(BaseModel):
     amount: int = Field(ge=50, le=10_000_000, description="Amount in the smallest currency unit")
     currency: str = Field(min_length=3, max_length=3, pattern="^[a-zA-Z]{3}$")
-    order_id: str | None = None
+    order_id: UUID | None = None
 
 
 class LocationUpdateRequest(BaseModel):

@@ -3,6 +3,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
+from uuid import uuid4
 
 from app.database import Base, get_db
 from app.domain_models import Company, Driver, GasOrder, User
@@ -159,16 +160,26 @@ def test_payment_intent_is_persisted(
         lambda **kwargs: FakeIntent(),
     )
 
+    order_id = str(uuid4())
     response = client.post(
         "/payment/intent",
-        json={"amount": 1000, "currency": "usd", "order_id": "order-1"},
+        json={"amount": 1000, "currency": "usd", "order_id": order_id},
     )
 
     assert response.status_code == 200
     assert response.json()["clientSecret"] == "pi_test_secret"
     payments = client.get("/payments").json()
     assert payments[0]["provider_payment_id"] == "pi_test_123"
-    assert payments[0]["order_id"] == "order-1"
+    assert payments[0]["order_id"] == order_id
+
+
+def test_payment_intent_rejects_invalid_order_id(client: TestClient) -> None:
+    response = client.post(
+        "/payment/intent",
+        json={"amount": 1000, "currency": "usd", "order_id": "not-a-uuid"},
+    )
+
+    assert response.status_code == 422
 
 
 def test_admin_catalog_endpoints_reject_regular_users(client: TestClient) -> None:
