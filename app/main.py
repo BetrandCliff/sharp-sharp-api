@@ -13,7 +13,8 @@ from app.database import get_db
 from app.admin_routes import router as admin_router
 from app.auth_routes import router as auth_router
 from app.chat_routes import router as chat_router
-from app.domain_models import Driver, ErrantOrder, GasOrder, Payment, User
+from app.company_routes import router as company_router
+from app.domain_models import Company, Driver, ErrantOrder, GasOrder, Payment, User
 from app.models import Delivery, DeliveryLocationRecord
 from app.orders_routes import router as orders_router
 from app.realtime import realtime
@@ -25,6 +26,7 @@ app.include_router(auth_router)
 app.include_router(admin_router)
 app.include_router(orders_router)
 app.include_router(chat_router)
+app.include_router(company_router)
 app.include_router(storage_router)
 
 allowed_origins = [
@@ -44,15 +46,24 @@ user_connections: dict[str, set[WebSocket]] = {}
 delivery_subscribers: dict[str, set[WebSocket]] = {}
 
 
-def _delivery_access(delivery_id: str, user: User, db: Session) -> tuple[bool, bool]:
+def _delivery_access(
+    delivery_id: str,
+    user: User,
+    db: Session,
+) -> tuple[bool, bool, bool]:
     gas_order = db.get(GasOrder, delivery_id)
     errant_order = db.get(ErrantOrder, delivery_id)
     owner_id = gas_order.user_id if gas_order else (errant_order.user_id if errant_order else None)
+    company_id = (
+        gas_order.supplier_id
+        if gas_order
+        else (errant_order.company_id if errant_order else None)
+    )
     assigned_driver_id = (
         gas_order.driver_id if gas_order else (errant_order.driver_id if errant_order else None)
     )
     if owner_id is None and assigned_driver_id is None:
-        return False, False
+        return False, False, False
     assigned_driver = (
         db.scalar(
             select(Driver).where(
@@ -63,7 +74,17 @@ def _delivery_access(delivery_id: str, user: User, db: Session) -> tuple[bool, b
         if assigned_driver_id
         else None
     )
-    return owner_id == user.id, assigned_driver is not None
+    company = (
+        db.scalar(
+            select(Company.id).where(
+                Company.id == company_id,
+                Company.auth_id == user.id,
+            )
+        )
+        if user.role == "company" and company_id
+        else None
+    )
+    return owner_id == user.id, assigned_driver is not None, company is not None
 
 
 @app.get("/")
@@ -164,7 +185,7 @@ async def update_delivery_location(
     db: Session = Depends(get_db),
     user: User = Depends(get_current_user),
 ) -> DeliveryLocation:
-    _, is_assigned_driver = _delivery_access(request.delivery_id, user, db)
+    _, is_assigned_driver, _ = _delivery_access(request.delivery_id, user, db)
     if not is_assigned_driver:
         raise HTTPException(status_code=404, detail="Assigned delivery not found")
 
@@ -209,8 +230,8 @@ def get_delivery_location(
     db: Session = Depends(get_db),
     user: User = Depends(get_current_user),
 ) -> DeliveryLocation:
-    is_owner, is_assigned_driver = _delivery_access(delivery_id, user, db)
-    if not (is_owner or is_assigned_driver):
+    is_owner, is_assigned_driver, is_company = _delivery_access(delivery_id, user, db)
+    if not (is_owner or is_assigned_driver or is_company):
         raise HTTPException(status_code=404, detail="Delivery not found")
 
     location = db.scalar(
@@ -235,8 +256,8 @@ def get_delivery_location_history(
     db: Session = Depends(get_db),
     user: User = Depends(get_current_user),
 ) -> list[DeliveryLocation]:
-    is_owner, is_assigned_driver = _delivery_access(delivery_id, user, db)
-    if not (is_owner or is_assigned_driver):
+    is_owner, is_assigned_driver, is_company = _delivery_access(delivery_id, user, db)
+    if not (is_owner or is_assigned_driver or is_company):
         raise HTTPException(status_code=404, detail="Delivery not found")
 
     locations = db.scalars(
@@ -321,8 +342,10 @@ async def delivery_location_socket(
     if user is None:
         await websocket.close(code=4401)
         return
-    is_owner, is_assigned_driver = _delivery_access(delivery_id, user, db)
-    if not (is_owner or is_assigned_driver):
+    is_owner, is_assigned_driver, is_company = _delivery_access(
+        delivery_id, user, db
+    )
+    if not (is_owner or is_assigned_driver or is_company):
         await websocket.close(code=4403)
         return
 

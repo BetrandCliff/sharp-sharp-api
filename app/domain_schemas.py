@@ -1,6 +1,7 @@
 from datetime import date, datetime
 from typing import Literal
 from pydantic import AliasChoices, BaseModel, ConfigDict, EmailStr, Field
+from app.auth_schemas import ProfileResponse
 
 
 class ORMModel(BaseModel):
@@ -11,6 +12,12 @@ class CompanyResponse(ORMModel):
     id: str
     company_name: str
     role: str
+    authorization_id: str | None = None
+
+
+class CompanyProfileUpdate(BaseModel):
+    company_name: str | None = Field(default=None, min_length=1, max_length=200)
+    authorization_id: str | None = Field(default=None, max_length=40)
 
 
 class DriverResponse(ORMModel):
@@ -104,6 +111,8 @@ class ErrantResponse(ORMModel):
     user_id: str
     driver_id: str | None
     company_id: str | None
+    created_at: datetime
+    completed_at: datetime | None
     items: list[ErrantItemResponse] = []
 
 
@@ -148,6 +157,8 @@ class GasOrderResponse(ORMModel):
     supplier_id: str | None
     driver_id: str | None
     supplier: CompanyResponse | None = None
+    created_at: datetime
+    completed_at: datetime | None
 
 
 class ActivityInput(BaseModel):
@@ -183,6 +194,14 @@ class ActivityResponse(ORMModel):
     status: str
     user_id: str
     created_at: datetime
+
+
+class CompanyDashboardResponse(BaseModel):
+    company: CompanyResponse
+    contact: ProfileResponse | None = None
+    drivers: list[DriverResponse]
+    gas_orders: list[GasOrderResponse]
+    errands: list[ErrantResponse]
 
 
 class ConversationInput(BaseModel):

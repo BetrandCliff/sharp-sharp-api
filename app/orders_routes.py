@@ -61,6 +61,8 @@ def _gas_order_response(order: GasOrder, db: Session) -> GasOrderResponse:
         "supplier_id": order.supplier_id,
         "driver_id": order.driver_id,
         "supplier": CompanyResponse.model_validate(supplier) if supplier else None,
+        "created_at": order.created_at,
+        "completed_at": order.completed_at,
     }
     return GasOrderResponse.model_validate(payload)
 

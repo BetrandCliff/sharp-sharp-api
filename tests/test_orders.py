@@ -70,6 +70,8 @@ def test_create_errant_order_persists_items(client: TestClient) -> None:
     created = response.json()
     assert created["userName"] == "Buyer"
     assert created["items"][0]["name"] == "Rice"
+    assert created["created_at"]
+    assert created["completed_at"] is None
     assert client.get("/errants").json()[0]["id"] == created["id"]
 
 
@@ -117,6 +119,37 @@ def test_list_errants_returns_only_orders_owned_by_authenticated_user(
 
     assert response.status_code == 200
     assert [errand["id"] for errand in response.json()] == [own_order.json()["id"]]
+
+
+def test_gas_order_history_includes_created_and_completed_timestamps(
+    client: TestClient,
+) -> None:
+    created = client.post(
+        "/gas-orders",
+        json={
+            "bottle": "12.5kg",
+            "color": 0,
+            "quantity": 1,
+            "time": "ASAP",
+            "destination": "Home",
+            "status": "pending",
+            "paymentMethod": "cash",
+            "price": 2500,
+            "supplier_id": client.headers["X-Test-Company"],
+        },
+    )
+
+    assert created.status_code == 201, created.text
+    assert created.json()["created_at"]
+    assert created.json()["completed_at"] is None
+
+    completed = client.patch(
+        f"/gas-orders/{created.json()['id']}",
+        json={"status": "completed"},
+    )
+
+    assert completed.status_code == 200, completed.text
+    assert completed.json()["completed_at"]
 
 
 def test_create_gas_order_returns_supplier(client: TestClient) -> None:
