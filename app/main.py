@@ -84,7 +84,21 @@ def _delivery_access(
         if user.role == "company" and company_id
         else None
     )
-    return owner_id == user.id, assigned_driver is not None, company is not None
+    company_order_owner = (
+        db.scalar(
+            select(User.id).where(
+                User.id == owner_id,
+                User.company_id == user.company_id,
+            )
+        )
+        if user.role == "company" and user.company_id and owner_id
+        else None
+    )
+    return (
+        owner_id == user.id,
+        assigned_driver is not None,
+        company is not None or company_order_owner is not None,
+    )
 
 
 @app.get("/")

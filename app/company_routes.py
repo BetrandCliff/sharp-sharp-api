@@ -22,7 +22,11 @@ router = APIRouter(prefix="/companies/me", tags=["companies"])
 def _current_company(user: User, db: Session) -> Company:
     if user.role != "company":
         raise HTTPException(status_code=404, detail="Business profile not found")
-    company = db.scalar(select(Company).where(Company.auth_id == user.id))
+    company = (
+        db.get(Company, user.company_id)
+        if user.company_id
+        else db.scalar(select(Company).where(Company.auth_id == user.id))
+    )
     if company is None:
         raise HTTPException(status_code=404, detail="Business profile not found")
     return company
@@ -35,6 +39,9 @@ def get_company_overview(
 ) -> CompanyDashboardResponse:
     company = _current_company(user, db)
     profile = db.get(Profile, user.id)
+    company_user_ids = select(User.id).where(
+        User.company_id == company.id
+    )
     drivers = db.scalars(
         select(Driver)
         .where(Driver.company_id == company.id)
@@ -42,13 +49,19 @@ def get_company_overview(
     ).all()
     gas_orders = db.scalars(
         select(GasOrder)
-        .where(GasOrder.supplier_id == company.id)
+        .where(
+            (GasOrder.supplier_id == company.id)
+            | GasOrder.user_id.in_(company_user_ids)
+        )
         .order_by(GasOrder.created_at.desc())
     ).all()
     errands = db.scalars(
         select(ErrantOrder)
         .options(selectinload(ErrantOrder.items))
-        .where(ErrantOrder.company_id == company.id)
+        .where(
+            (ErrantOrder.company_id == company.id)
+            | ErrantOrder.user_id.in_(company_user_ids)
+        )
         .order_by(ErrantOrder.created_at.desc())
     ).all()
 

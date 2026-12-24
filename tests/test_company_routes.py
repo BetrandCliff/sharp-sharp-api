@@ -55,6 +55,7 @@ def company_client(monkeypatch: pytest.MonkeyPatch):
         )
         session.add_all([company, other_company])
         session.flush()
+        business_user.company_id = company.id
         session.add(
             Driver(
                 company_id=company.id,
@@ -115,6 +116,7 @@ def company_client(monkeypatch: pytest.MonkeyPatch):
         customer_id = customer.id
         company_id = company.id
         other_gas_order_id = other_gas_order.id
+        other_company_id = other_company.id
 
     def override_get_db():
         with testing_session_local() as session:
@@ -128,6 +130,7 @@ def company_client(monkeypatch: pytest.MonkeyPatch):
         test_client.headers["X-Test-Customer-ID"] = customer_id
         test_client.headers["X-Test-Company-ID"] = company_id
         test_client.headers["X-Test-Other-Delivery-ID"] = other_gas_order_id
+        test_client.headers["X-Test-Other-Company-ID"] = other_company_id
         yield test_client
 
     app.dependency_overrides.clear()
@@ -207,3 +210,44 @@ def test_company_can_read_location_for_its_own_order(
     assert response.status_code == 200, response.text
     assert response.json()["lat"] == 5.6037
     assert other_response.status_code == 404
+
+
+def test_business_users_see_and_track_orders_they_place(
+    company_client: TestClient,
+) -> None:
+    gas_order = company_client.post(
+        "/gas-orders",
+        json={
+            "bottle": "12.5kg",
+            "color": 0,
+            "quantity": 1,
+            "time": "ASAP",
+            "destination": "Business office",
+            "status": "in_progress",
+            "paymentMethod": "cash",
+            "price": 2500,
+            "supplier_id": company_client.headers["X-Test-Other-Company-ID"],
+        },
+    )
+    errand = company_client.post(
+        "/errants",
+        json={
+            "title": "Business supplies",
+            "fee": 100,
+            "location": "Business office",
+            "time": "ASAP",
+            "userName": "Business user",
+            "status": "pending",
+            "tel": "123",
+            "items": [{"name": "Paper", "price": 100, "quantity": 1}],
+        },
+    )
+
+    assert gas_order.status_code == 201, gas_order.text
+    assert errand.status_code == 201, errand.text
+    overview = company_client.get("/companies/me/overview").json()
+    assert gas_order.json()["id"] in {
+        order["id"] for order in overview["gas_orders"]
+    }
+    assert errand.json()["id"] in {order["id"] for order in overview["errands"]}
+    assert errand.json()["company_id"] == company_client.headers["X-Test-Company-ID"]

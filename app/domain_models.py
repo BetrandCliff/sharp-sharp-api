@@ -31,6 +31,15 @@ class User(Base):
     email: Mapped[str] = mapped_column(String(320), unique=True, index=True, nullable=False)
     password_hash: Mapped[str] = mapped_column(String(512), nullable=False)
     role: Mapped[str] = mapped_column(String(40), nullable=False, default="client")
+    company_id: Mapped[str | None] = mapped_column(
+        ForeignKey(
+            "companies.id",
+            name="fk_users_company_id_companies",
+            ondelete="SET NULL",
+            use_alter=True,
+        ),
+        index=True,
+    )
     is_email_verified: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
@@ -65,6 +74,9 @@ class Company(Base):
     company_name: Mapped[str] = mapped_column(String(200), nullable=False)
     authorization_id: Mapped[str | None] = mapped_column( String(40), unique=True, nullable=True)
     role: Mapped[str] = mapped_column(String(40), nullable=False, default="supplier")
+    plan: Mapped[str] = mapped_column(
+        String(40), nullable=False, default="free", server_default="free"
+    )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
     )

@@ -13,6 +13,7 @@ class CompanyResponse(ORMModel):
     company_name: str
     role: str
     authorization_id: str | None = None
+    plan: str = "free"
 
 
 class CompanyProfileUpdate(BaseModel):
@@ -202,6 +203,81 @@ class CompanyDashboardResponse(BaseModel):
     drivers: list[DriverResponse]
     gas_orders: list[GasOrderResponse]
     errands: list[ErrantResponse]
+
+
+class BusinessPlanResponse(BaseModel):
+    key: str
+    name: str
+    monthly_price: int | None
+    currency: str
+    features: list[str]
+
+
+class AdminBusinessUserResponse(BaseModel):
+    id: str
+    email: EmailStr
+    user_name: str
+    phone: str | None
+    role: str
+    is_email_verified: bool
+    created_at: datetime
+
+
+class AdminCompanyResponse(CompanyResponse):
+    auth_user_id: str | None
+    account_email: EmailStr | None
+    account_name: str
+    account_phone: str | None
+    user_count: int
+    created_at: datetime
+    users: list[AdminBusinessUserResponse]
+
+
+class AdminClientResponse(BaseModel):
+    id: str
+    email: EmailStr
+    role: str
+    user_name: str
+    phone: str | None
+    is_email_verified: bool
+    company_id: str | None
+    company_name: str | None
+    created_at: datetime
+
+
+class AdminOrderResponse(BaseModel):
+    id: str
+    order_type: str
+    description: str
+    destination: str
+    status: str
+    amount: float
+    customer_id: str
+    customer_name: str
+    customer_email: EmailStr
+    customer_phone: str
+    company_id: str | None
+    company_name: str | None
+    driver_id: str | None
+    driver_name: str | None
+    driver_phone: str | None
+    payment_method: str | None
+    created_at: datetime
+    completed_at: datetime | None
+    items: list[ErrantItemResponse] = []
+
+
+class AdminPaymentResponse(BaseModel):
+    id: str
+    user_id: str
+    client_name: str
+    client_email: EmailStr
+    order_id: str | None
+    provider_payment_id: str
+    amount: int
+    currency: str
+    status: str
+    created_at: datetime
 
 
 class ConversationInput(BaseModel):

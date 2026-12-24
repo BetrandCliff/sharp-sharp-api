@@ -374,6 +374,7 @@ async def create_errant(
         status=request.status,
         tel=request.tel,
         user_id=user.id,
+        company_id=user.company_id if user.role == "company" else None,
         items=[ErrantItem(**item.model_dump()) for item in request.items],
     )
     db.add(order)
